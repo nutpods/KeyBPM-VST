@@ -55,7 +55,7 @@ public:
         addAndMakeVisible (reset);
         reset.onClick = [this] { clear(); };
         clear();
-        setSize (320, 200);
+        setSize (360, 260);
         startTimerHz (20);
     }
 
@@ -68,9 +68,11 @@ public:
         g.drawText ("BPM: " + bpmText, 0, 70, getWidth(), 40, juce::Justification::centred);
         g.setFont (14.0f);
         g.drawText ("Play the song. Press Reset before a new one.", 0, 120, getWidth(), 20, juce::Justification::centred);
+        g.drawText (altText, 0, 150, getWidth(), 20, juce::Justification::centred);
+        g.drawText (sharedText, 0, 175, getWidth(), 20, juce::Justification::centred);
     }
 
-    void resized() override { reset.setBounds (110, 155, 100, 30); }
+    void resized() override { reset.setBounds (130, 215, 100, 30); }
 
 private:
     static constexpr int size = 8192, hop = 512, onsetSize = 1024;
@@ -85,6 +87,7 @@ private:
         count = 0;
         sr = proc.rate;
         keyText = bpmText = "--";
+        altText = sharedText = juce::String();
         repaint();
     }
 
@@ -160,7 +163,8 @@ private:
         for (double c : chroma) mean += c / 12.0;
         if (mean <= 0) return;
 
-        double best = -2;
+        double best = -2, second = -2;
+        int bestKey = 0, secondKey = 0; // 0-11 major, 12-23 minor
         for (int mode = 0; mode < 2; ++mode)
         {
             double pm = 0;
@@ -174,9 +178,36 @@ private:
                     xy += x * y; xx += x * x; yy += y * y;
                 }
                 const double r = xy / std::sqrt (xx * yy + 1e-12);
-                if (r > best) { best = r; keyText = juce::String (names[root]) + (mode ? " minor" : " major"); }
+                const int key = mode * 12 + root;
+                if (r > best) { second = best; secondKey = bestKey; best = r; bestKey = key; }
+                else if (r > second) { second = r; secondKey = key; }
             }
         }
+
+        auto name = [] (int key) { return juce::String (names[key % 12]) + (key < 12 ? " major" : " minor"); };
+        // one bit per note in the key's scale (natural minor for minor keys)
+        auto scale = [] (int key)
+        {
+            static const int steps[2][7] = { { 0,2,4,5,7,9,11 }, { 0,2,3,5,7,8,10 } };
+            int mask = 0;
+            for (int step : steps[key / 12]) mask |= 1 << ((key % 12 + step) % 12);
+            return mask;
+        };
+
+        keyText = name (bestKey);
+        altText = sharedText = juce::String();
+        if (best - second > 0.1) return; // clear winner
+
+        juce::String notes;
+        int shared = 0;
+        for (int i = 0; i < 12; ++i)
+            if (scale (bestKey) & scale (secondKey) & (1 << i))
+            {
+                notes << names[i] << " ";
+                ++shared;
+            }
+        altText = "Close second: " + name (secondKey);
+        sharedText = juce::String (shared) + " shared notes: " + notes;
     }
 
     void estimateTempo()
@@ -223,7 +254,7 @@ private:
     double chroma[12] = {}, sr = 44100.0;
     juce::int64 count = 0;
     int ticks = 0;
-    juce::String keyText, bpmText;
+    juce::String keyText, bpmText, altText, sharedText;
 };
 
 juce::AudioProcessorEditor* KeyBpmProcessor::createEditor() { return new KeyBpmEditor (*this); }

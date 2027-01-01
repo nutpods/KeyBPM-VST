@@ -68,11 +68,12 @@ public:
         g.drawText ("BPM: " + bpmText, 0, 70, getWidth(), 40, juce::Justification::centred);
         g.setFont (14.0f);
         g.drawText ("Play the song. Press Reset before a new one.", 0, 120, getWidth(), 20, juce::Justification::centred);
+        g.drawText (tempoAltText, 0, 195, getWidth(), 20, juce::Justification::centred);
         g.drawText (altText, 0, 150, getWidth(), 20, juce::Justification::centred);
         g.drawText (sharedText, 0, 175, getWidth(), 20, juce::Justification::centred);
     }
 
-    void resized() override { reset.setBounds (130, 215, 100, 30); }
+    void resized() override { reset.setBounds (130, 225, 100, 30); }
 
 private:
     static constexpr int size = 8192, hop = 512, onsetSize = 1024;
@@ -87,7 +88,7 @@ private:
         count = 0;
         sr = proc.rate;
         keyText = bpmText = "--";
-        altText = sharedText = juce::String();
+        altText = sharedText = tempoAltText = juce::String();
         repaint();
     }
 
@@ -214,7 +215,7 @@ private:
     {
         const double fps = sr / hop;
         const int n = (int) onsets.size();
-        if (n < fps * 10) return; // need 10 s
+        if (n < fps * 16) return; // need 16 s
 
         double mean = 0;
         for (float v : onsets) mean += v / (double) n;
@@ -226,13 +227,15 @@ private:
             return sum / (n - lag);
         };
 
-        const int lo = (int) (fps * 60.0 / 180.0), hi = (int) (fps * 60.0 / 70.0);
+        const int lo = (int) (fps * 60.0 / 300.0), hi = (int) (fps * 60.0 / 30.0);
         int bestLag = 0;
         double best = 0;
         for (int lag = lo; lag <= hi; ++lag)
         {
             // also score four beats later, which sharpens the estimate
-            const double s = corr (lag) + corr (lag * 4);
+            // gently favour common tempos, to limit half/double mistakes
+            const double octaves = std::log2 (60.0 * fps / lag / 120.0);
+            const double s = (corr (lag) + corr (lag * 4)) * std::exp (-0.5 * octaves * octaves);
             if (s > best) { best = s; bestLag = lag; }
         }
         if (bestLag == 0) return;
@@ -244,7 +247,9 @@ private:
         const double a = corr (peak - 1), b = corr (peak), c = corr (peak + 1);
         const double den = a - 2 * b + c;
         const double shift = den < 0 ? juce::jlimit (-0.5, 0.5, 0.5 * (a - c) / den) : 0.0;
-        bpmText = juce::String (240.0 * fps / (peak + shift), 1);
+        const double bpm = 240.0 * fps / (peak + shift);
+        bpmText = juce::String (bpm, 1);
+        tempoAltText = "Half: " + juce::String (bpm / 2, 1) + "   Double: " + juce::String (bpm * 2, 1);
     }
 
     KeyBpmProcessor& proc;
@@ -254,7 +259,7 @@ private:
     double chroma[12] = {}, sr = 44100.0;
     juce::int64 count = 0;
     int ticks = 0;
-    juce::String keyText, bpmText, altText, sharedText;
+    juce::String keyText, bpmText, altText, sharedText, tempoAltText;
 };
 
 juce::AudioProcessorEditor* KeyBpmProcessor::createEditor() { return new KeyBpmEditor (*this); }
